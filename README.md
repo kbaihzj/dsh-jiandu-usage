@@ -32,24 +32,21 @@ amount = quota / quota_per_unit × exchange_rate
 
 ### 从 GitHub 安装
 
-```bash
-dsh  # 在 GUI 的插件设置里选择「从 GitHub 安装」，填 owner/repo
-```
-
-或者在 DSH 的会话里直接让 Agent 装：
+在 DSH 会话里让 Agent 执行 `plugin_manager`：
 
 ```
-用 plugin_manager 安装 dsh-jiandu-usage：
-install_bundle target = "github:<你的用户名>/dsh-jiandu-usage"
+install_bundle target = "github:kbaihzj/dsh-jiandu-usage"
 ```
+
+这是一个标准的 pnpm 依赖描述，插件管理器会把它装进当前 profile 的 `node_modules`。
 
 ### 从本地目录安装
 
 ```bash
-git clone https://github.com/<owner>/dsh-jiandu-usage.git
+git clone https://github.com/kbaihzj/dsh-jiandu-usage.git
 ```
 
-然后 `plugin_manager` → `install_bundle`，target 填克隆下来的目录路径。本地目录安装是 junction 链接，改完源码不用重装。
+然后 `plugin_manager` → `install_bundle`，target 填克隆下来的目录路径。本地目录安装是 junction 链接，改完源码不用重装，适合自己改。
 
 ## 配置
 
@@ -95,6 +92,15 @@ dsh-jiandu-usage/
 ```
 
 Host 半 `export const inject = ['webServer', 'credentials']`，用 `ctx.webServer.register({ kind: 'prefix' })` 注册路由；Client 半通过 `ctx.slots.inject('sidebar.footer.action', ...)` 挂载，样式只使用 `--dsw-alias-*` 设计令牌，跟随宿主主题。
+
+## English
+
+A DeepSeek Harness (DSH) sidebar plugin that shows live 简渡 API (api.jianduapi.com) usage: remaining credit, historical usage, and request volume over the last 1h / 6h / 24h / 7d.
+
+- Reads `JD_API_KEY` (an `sk-` API token) from DSH credentials — the key never reaches the browser; all upstream calls are made by the Host half.
+- Amounts follow the site's own display rule: `quota / quota_per_unit × exchange_rate`, driven by `/api/status`.
+- Polls every 60s, pauses while the tab is hidden, 30s server-side cache with in-flight deduplication.
+- Install: `plugin_manager` → `install_bundle` → `github:kbaihzj/dsh-jiandu-usage`.
 
 ## License
 
