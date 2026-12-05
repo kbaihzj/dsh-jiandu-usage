@@ -1,0 +1,279 @@
+/**
+ * Host half of the 简渡 usage bundle.
+ *
+ * Owns the API key (resolved through `ctx.credentials`, never sent to the
+ * browser) and serves an aggregated snapshot over its own prefix route; the
+ * Client half renders it in the sidebar foot and polls every minute.
+ *
+ * @module dsh-jiandu-usage
+ */
+
+const API_BASE = 'https://api.jianduapi.com'
+const KEY_REF = 'JD_API_KEY'
+const ROUTE_SEGMENT = '/dsh-jiandu-usage'
+
+/** How long one aggregated snapshot stays fresh, so concurrent polls share one upstream round. */
+const CACHE_TTL_MS = 30_000
+/** Upstream budget per call; the log endpoint regularly answers in 1-5 s. */
+const TIMEOUT_MS = 25_000
+/** Usage windows the Client half can show, in hours. */
+const WINDOWS = [
+  { id: '1h', hours: 1 },
+  { id: '6h', hours: 6 },
+  { id: '24h', hours: 24 },
+  { id: '7d', hours: 168 },
+]
+
+/**
+ * Turn a quota amount into the currency the panel itself displays.
+ * Mirrors the New API front end: quota / quota_per_unit * exchangeRate.
+ * @param quota - raw quota units.
+ * @param quotaPerUnit - units one currency unit is worth.
+ * @param exchangeRate - multiplier applied on top (USD → CNY on this site).
+ * @returns the amount in the display currency, unrounded.
+ */
+function toAmount(quota, quotaPerUnit, exchangeRate) {
+  const unit = Number(quotaPerUnit)
+  const rate = Number(exchangeRate)
+  const value = Number(quota)
+  if (!Number.isFinite(value)) return 0
+  if (!Number.isFinite(unit) || unit <= 0) return value
+  return (value / unit) * (Number.isFinite(rate) && rate > 0 ? rate : 1)
+}
+
+/**
+ * Read the currency the panel renders with.
+ * @param status - a `/api/status` payload, possibly undefined.
+ * @returns symbol, label and exchange rate used for every amount.
+ */
+function currencyOf(status) {
+  const type = String(status?.quota_display_type ?? 'USD').toUpperCase()
+  const usdRate = Number(status?.usd_exchange_rate) || 1
+  if (type === 'CNY') return { label: 'CNY', symbol: '¥', exchangeRate: usdRate }
+  if (type === 'CUSTOM') {
+    const symbol = String(status?.custom_currency_symbol ?? '').trim() || '¥'
+    const rate = Number(status?.custom_currency_exchange_rate) || 1
+    return { label: 'CUSTOM', symbol, exchangeRate: rate }
+  }
+  return { label: 'USD', symbol: '$', exchangeRate: 1 }
+}
+
+/**
+ * One authenticated GET against the panel API.
+ * @param path - path below {@link API_BASE}, leading slash included.
+ * @param key - the resolved API token.
+ * @returns the parsed JSON body.
+ * @throws when the transport fails or the body is not JSON.
+ */
+async function apiGet(path, key) {
+  const response = await fetch(API_BASE + path, {
+    headers: {
+      Authorization: 'Bearer ' + key,
+      Accept: 'application/json',
+      'User-Agent': 'dsh-jiandu-usage',
+    },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  })
+  const text = await response.text()
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new Error(`简渡 ${path} 返回了非 JSON 响应（HTTP ${response.status}）`)
+  }
+  if (!response.ok) {
+    const message = body?.message ?? body?.error?.message ?? `HTTP ${response.status}`
+    throw new Error(`简渡 ${path}: ${message}`)
+  }
+  return body
+}
+
+/**
+ * Bucket the log entries into the display windows.
+ *
+ * The endpoint ignores `start_timestamp`, `page_size` and `p`, so the window
+ * filtering happens here over whatever the token's log page returned.
+ * @param entries - log rows carrying `created_at` and `quota`.
+ * @param nowSeconds - current unix time in seconds.
+ * @param quotaPerUnit - units one currency unit is worth.
+ * @param exchangeRate - display currency multiplier.
+ * @returns one entry per window plus the covered span.
+ */
+function summarizeWindows(entries, nowSeconds, quotaPerUnit, exchangeRate) {
+  const windows = {}
+  for (const window of WINDOWS) {
+    let requests = 0
+    let quota = 0
+    const from = nowSeconds - window.hours * 3600
+    for (const entry of entries) {
+      const at = Number(entry?.created_at)
+      if (!Number.isFinite(at) || at < from) continue
+      requests += 1
+      quota += Number(entry?.quota) || 0
+    }
+    windows[window.id] = {
+      hours: window.hours,
+      requests,
+      quota,
+      amount: toAmount(quota, quotaPerUnit, exchangeRate),
+    }
+  }
+  const stamps = entries.map(entry => Number(entry?.created_at)).filter(Number.isFinite)
+  return {
+    windows,
+    log: {
+      entries: entries.length,
+      oldest: stamps.length === 0 ? null : Math.min(...stamps),
+      newest: stamps.length === 0 ? null : Math.max(...stamps),
+    },
+  }
+}
+
+/**
+ * Collect one full snapshot from the panel API.
+ * @param ctx - the plugin context, used for the credential seam.
+ * @returns the snapshot the Client half renders, or a `{ ok: false }` report.
+ */
+async function collect(ctx) {
+  let key
+  try {
+    const resolved = await ctx.credentials.resolve(KEY_REF)
+    key = resolved?.value
+  } catch (error) {
+    return { ok: false, error: 'CREDENTIAL_UNAVAILABLE', message: String(error?.message ?? error) }
+  }
+  if (typeof key !== 'string' || key === '') {
+    return {
+      ok: false,
+      error: 'CREDENTIAL_MISSING',
+      message: `没有找到 API 密钥 ${KEY_REF}，请先在凭据设置里配置。`,
+    }
+  }
+
+  const [statusResult, usageResult, logResult] = await Promise.allSettled([
+    apiGet('/api/status', key),
+    apiGet('/api/usage/token/', key),
+    apiGet('/api/log/token?p=1&page_size=100', key),
+  ])
+
+  if (usageResult.status === 'rejected') {
+    return { ok: false, error: 'UPSTREAM_FAILED', message: String(usageResult.reason?.message ?? usageResult.reason) }
+  }
+
+  const statusBody = statusResult.status === 'fulfilled' ? statusResult.value : undefined
+  const status = statusBody?.data ?? statusBody
+  const usage = usageResult.value?.data ?? {}
+  const entries = logResult.status === 'fulfilled' && Array.isArray(logResult.value?.data)
+    ? logResult.value.data
+    : []
+
+  const currency = currencyOf(status)
+  const quotaPerUnit = Number(status?.quota_per_unit) || 500000
+  const rate = currency.exchangeRate
+
+  const userQuota = usage.user_quota ?? {}
+  const remainingQuota = Number(userQuota.total_available ?? usage.total_available) || 0
+  const usedQuota = Number(userQuota.total_used ?? usage.total_used) || 0
+
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  const summary = summarizeWindows(entries, nowSeconds, quotaPerUnit, rate)
+
+  return {
+    ok: true,
+    fetchedAt: Date.now(),
+    token: {
+      name: typeof usage.name === 'string' ? usage.name : null,
+      unlimited: usage.unlimited_quota === true,
+      expiresAt: Number(usage.expires_at) || 0,
+    },
+    currency,
+    quotaPerUnit,
+    remaining: {
+      quota: remainingQuota,
+      amount: toAmount(remainingQuota, quotaPerUnit, rate),
+    },
+    used: {
+      quota: usedQuota,
+      amount: toAmount(usedQuota, quotaPerUnit, rate),
+    },
+    windows: summary.windows,
+    log: summary.log,
+    degraded: {
+      status: statusResult.status !== 'fulfilled',
+      log: logResult.status !== 'fulfilled',
+    },
+  }
+}
+
+/**
+ * Write one JSON body.
+ * @param res - the Node response.
+ * @param status - HTTP status code.
+ * @param body - JSON-serializable payload.
+ */
+function sendJson(res, status, body) {
+  if (res.destroyed || res.writableEnded) return
+  const text = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(text),
+  })
+  res.end(text)
+}
+
+/** Services this plugin needs before `apply` runs. */
+export const inject = ['webServer', 'credentials']
+
+/**
+ * Host-entry contract.
+ * @param ctx - the Cordis context.
+ */
+export function apply(ctx) {
+  /** @type {{ at: number, promise: Promise<object> } | null} */
+  let cache = null
+
+  /**
+   * Serve a snapshot, reusing a fresh one and de-duplicating concurrent calls.
+   * @param force - true to bypass the TTL.
+   * @returns the snapshot.
+   */
+  function snapshot(force) {
+    const now = Date.now()
+    if (!force && cache !== null && now - cache.at < CACHE_TTL_MS) return cache.promise
+    const promise = collect(ctx).catch(error => ({
+      ok: false,
+      error: 'INTERNAL',
+      message: String(error?.message ?? error),
+    }))
+    cache = { at: now, promise }
+    return promise
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: ROUTE_SEGMENT,
+    handler: async (req, res) => {
+      const path = String(req.url ?? '/').split('?')[0]
+      const action = path.slice(ROUTE_SEGMENT.length) || '/state'
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED', message: '仅支持 GET' })
+        return
+      }
+      try {
+        if (action === '/refresh') {
+          sendJson(res, 200, await snapshot(true))
+          return
+        }
+        if (action === '/state' || action === '/') {
+          sendJson(res, 200, await snapshot(false))
+          return
+        }
+        sendJson(res, 404, { ok: false, error: 'NOT_FOUND', message: '未知路径：' + action })
+      } catch (error) {
+        ctx.logger?.warn?.(`[jiandu-usage] route failed: ${error instanceof Error ? error.message : String(error)}`)
+        sendJson(res, 500, { ok: false, error: 'INTERNAL', message: String(error?.message ?? error) })
+      }
+    },
+  }), 'jiandu-usage: route')
+}

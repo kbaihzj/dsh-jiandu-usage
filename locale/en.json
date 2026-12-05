@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Jiandu Usage",
+    "description": "Shows live Jiandu API balance, usage and request volume at the sidebar foot.",
+    "detail": "docs/DETAIL.md"
+  }
+}

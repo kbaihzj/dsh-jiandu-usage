@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="300" viewBox="0 0 720 300" role="img" aria-label="dsh-jiandu-usage 在侧边栏底部的两种形态：展开态两行统计条，折叠态 56px 紧凑方块">
+  <title>dsh-jiandu-usage — sidebar footer widget</title>
+
+  <rect width="720" height="300" fill="#f6f7f9"/>
+
+  <!-- ============ wide sidebar foot ============ -->
+  <text x="40" y="42" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="600" fill="#8a8f98">展开态 · 侧边栏底部</text>
+
+  <g transform="translate(40,58)">
+    <rect x="0" y="0" width="300" height="86" rx="12" fill="#ffffff" stroke="#e3e5e8"/>
+
+    <!-- hovered state of the two-line summary -->
+    <rect x="8" y="8" width="284" height="46" rx="8" fill="#f2f3f5"/>
+    <text x="18" y="28" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#6b7280">简渡</text>
+    <text x="52" y="29" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600" fill="#1f2328">¥9.9990</text>
+    <text x="18" y="45" font-family="Segoe UI, system-ui, sans-serif" font-size="11" fill="#9aa0a6">¥1.8419 / 近 24 小时 · 499 次</text>
+
+    <!-- expanded detail panel -->
+    <line x1="8" y1="62" x2="292" y2="62" stroke="#eceef0"/>
+    <text x="18" y="76" font-family="Segoe UI, system-ui, sans-serif" font-size="11" fill="#9aa0a6">剩余额度</text>
+    <text x="282" y="76" text-anchor="end" font-family="Segoe UI, system-ui, sans-serif" font-size="11" fill="#6b7280">¥9.9990</text>
+  </g>
+
+  <!-- annotation -->
+  <g transform="translate(360,58)">
+    <rect x="0" y="0" width="320" height="86" rx="10" fill="#eef4ff" stroke="#cfe0ff"/>
+    <text x="14" y="24" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5" fill="#1f2328">第一行：令牌位 + 剩余额度</text>
+    <text x="14" y="44" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5" fill="#1f2328">第二行：近 24 小时用量 · 请求数</text>
+    <text x="14" y="64" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5" fill="#1f2328">点一下展开 1h / 6h / 24h / 7d 明细</text>
+  </g>
+
+  <!-- ============ expanded detail ============ -->
+  <text x="40" y="186" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="600" fill="#8a8f98">展开后的明细面板</text>
+
+  <g transform="translate(40,200)">
+    <rect x="0" y="0" width="300" height="80" rx="12" fill="#ffffff" stroke="#e3e5e8"/>
+    <g font-family="Segoe UI, system-ui, sans-serif" font-size="10.5">
+      <text x="14" y="18" fill="#9aa0a6">剩余额度</text>
+      <text x="286" y="18" text-anchor="end" fill="#6b7280">¥9.9990</text>
+      <text x="14" y="34" fill="#9aa0a6">历史用量</text>
+      <text x="286" y="34" text-anchor="end" fill="#6b7280">¥1.9949</text>
+      <text x="14" y="50" fill="#9aa0a6">近 1 小时</text>
+      <text x="286" y="50" text-anchor="end" fill="#6b7280">¥0.9458 · 155 次</text>
+      <text x="14" y="66" fill="#9aa0a6">近 24 小时</text>
+      <text x="286" y="66" text-anchor="end" fill="#6b7280">¥1.8419 · 499 次</text>
+    </g>
+  </g>
+
+  <!-- ============ rail ============ -->
+  <text x="400" y="186" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="600" fill="#8a8f98">折叠态 · 56px 轨</text>
+
+  <g transform="translate(400,200)">
+    <rect x="0" y="0" width="110" height="80" rx="12" fill="#ffffff" stroke="#e3e5e8"/>
+    <rect x="8" y="8" width="40" height="40" rx="8" fill="#f2f3f5"/>
+    <text x="28" y="26" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="10" font-weight="600" fill="#9aa0a6">¥</text>
+    <text x="28" y="41" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#6b7280">10.00</text>
+    <!-- gear placeholder for Settings below -->
+    <rect x="8" y="56" width="40" height="16" rx="4" fill="none"/>
+    <circle cx="28" cy="64" r="5" fill="none" stroke="#c9cdd3" stroke-width="1.4"/>
+  </g>
+
+  <g transform="translate(530,200)">
+    <rect x="0" y="0" width="150" height="80" rx="10" fill="#eef4ff" stroke="#cfe0ff"/>
+    <text x="14" y="24" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5" fill="#1f2328">剩余额度紧凑显示</text>
+    <text x="14" y="44" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5" fill="#1f2328">悬停看完整快照</text>
+    <text x="14" y="64" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5" fill="#1f2328">点击强制刷新</text>
+  </g>
+</svg>

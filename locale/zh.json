@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "简渡用量",
+    "description": "在侧边栏底部实时显示简渡 API 的剩余额度、用量与请求量。",
+    "detail": "docs/DETAIL.md"
+  }
+}
