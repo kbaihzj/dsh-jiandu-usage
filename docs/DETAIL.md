@@ -29,3 +29,14 @@ Host 半持有 `JD_API_KEY`（通过凭据服务解析，浏览器永远拿不�
 ## 注意
 
 `/api/log/token` 会忽略 `start_timestamp`、`page_size` 与 `p`，始终返回该令牌的整页日志，因此窗口统计在本地完成。令牌日志条数过多时，窗口统计只覆盖日志返回的最近一段跨度，面板会如实反映这一点。
+
+## 稳定性
+
+Host 进程会连续运行数天，而 Node 的 undici 会复用 keep-alive 连接池里的 socket。上游（或中途任一环）把空闲连接掐掉后，下一条复用它的请求会直接以 `TypeError: fetch failed` 失败，真实原因藏在 `error.cause` 里。这类失败是一次性的：同一个请求立刻重发通常就成功。
+
+因此：
+
+- 每个上游请求最多尝试 3 次，只对传输层错误（有 `cause`、`fetch failed`、`ECONNRESET`、`ECONNREFUSED`、`ETIMEDOUT`、`UND_ERR_*`）重试，HTTP 状态错误不重试，避免重复打无效请求。
+- 最终失败时把 `cause` 的 `code` 与 `message` 一起写进错误文本，而不是只留一句 `fetch failed`。
+- Host 侧的 30 秒快照缓存**只缓存成功结果**，失败不会占住缓存位。
+- 客户端轮询失败后 5 秒自动重试，而不是干等下一个 60 秒周期。

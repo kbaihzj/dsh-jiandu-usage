@@ -58,14 +58,70 @@ function currencyOf(status) {
   return { label: 'USD', symbol: '$', exchangeRate: 1 }
 }
 
+/** Transport-level retries per call; a pooled keep-alive socket can be dropped upstream. */
+const RETRIES = 3
+/** Backoff before retry N, in milliseconds. */
+const RETRY_DELAY_MS = 250
+
 /**
  * One authenticated GET against the panel API.
+ *
+ * The Host process lives for days, and undici reuses pooled keep-alive
+ * sockets. When the upstream (or anything in between) drops an idle socket,
+ * the next request on it dies with a bare `TypeError: fetch failed` whose
+ * real reason is hidden in `error.cause`. That used to surface in the sidebar
+ * as a permanent error even though the very next attempt succeeded, so this
+ * retries transport failures and keeps the cause visible in the message.
  * @param path - path below {@link API_BASE}, leading slash included.
  * @param key - the resolved API token.
  * @returns the parsed JSON body.
- * @throws when the transport fails or the body is not JSON.
+ * @throws when every attempt fails, or the body is not JSON.
  */
 async function apiGet(path, key) {
+  let lastError
+  for (let attempt = 1; attempt <= RETRIES; attempt += 1) {
+    try {
+      return await apiGetOnce(path, key)
+    } catch (error) {
+      lastError = error
+      if (!isTransportError(error) || attempt === RETRIES) break
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS * attempt))
+    }
+  }
+  throw lastError
+}
+
+/**
+ * Tell a broken socket apart from a real upstream answer.
+ * @param error - whatever was thrown.
+ * @returns true when retrying the same request could plausibly help.
+ */
+function isTransportError(error) {
+  if (error?.cause !== undefined && error?.cause !== null) return true
+  const message = String(error?.message ?? '')
+  return message === 'fetch failed' || /socket|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR/.test(message)
+}
+
+/**
+ * Explain a transport failure in one line, cause code included.
+ * @param error - the thrown error.
+ * @returns a human-readable reason.
+ */
+function describeFailure(error) {
+  const cause = error?.cause
+  const code = cause?.code ?? cause?.errno ?? (typeof cause === 'string' ? cause : undefined)
+  const message = String(error?.message ?? error)
+  const detail = cause?.message !== undefined && cause.message !== message ? `: ${cause.message}` : ''
+  return code === undefined ? `${message}${detail}` : `${message} (${code})${detail}`
+}
+
+/**
+ * A single request, no retry.
+ * @param path - path below {@link API_BASE}, leading slash included.
+ * @param key - the resolved API token.
+ * @returns the parsed JSON body.
+ */
+async function apiGetOnce(path, key) {
   const response = await fetch(API_BASE + path, {
     headers: {
       Authorization: 'Bearer ' + key,
@@ -157,7 +213,7 @@ async function collect(ctx) {
   ])
 
   if (usageResult.status === 'rejected') {
-    return { ok: false, error: 'UPSTREAM_FAILED', message: String(usageResult.reason?.message ?? usageResult.reason) }
+    return { ok: false, error: 'UPSTREAM_FAILED', message: describeFailure(usageResult.reason) }
   }
 
   const statusBody = statusResult.status === 'fulfilled' ? statusResult.value : undefined
@@ -235,17 +291,26 @@ export function apply(ctx) {
 
   /**
    * Serve a snapshot, reusing a fresh one and de-duplicating concurrent calls.
+   *
+   * Only successful snapshots are cached: a failure is usually a dropped
+   * pooled socket, so pinning it for the full TTL would make one hiccup show
+   * as thirty seconds of "fetch failed" in the sidebar.
    * @param force - true to bypass the TTL.
    * @returns the snapshot.
    */
   function snapshot(force) {
     const now = Date.now()
     if (!force && cache !== null && now - cache.at < CACHE_TTL_MS) return cache.promise
-    const promise = collect(ctx).catch(error => ({
-      ok: false,
-      error: 'INTERNAL',
-      message: String(error?.message ?? error),
-    }))
+    const promise = collect(ctx)
+      .catch(error => ({
+        ok: false,
+        error: 'INTERNAL',
+        message: describeFailure(error),
+      }))
+      .then(result => {
+        if (result.ok !== true && cache !== null && cache.promise === promise) cache = null
+        return result
+      })
     cache = { at: now, promise }
     return promise
   }

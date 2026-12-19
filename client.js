@@ -7,6 +7,8 @@ window.__ModuleLoader__.load({
 
     const ROUTE_SEGMENT = '/dsh-jiandu-usage'
     const POLL_MS = 60_000
+    /** A failed poll retries on its own, so one dropped request does not wait a full minute. */
+    const RETRY_AFTER_MS = 5_000
     const NS = 'jiandu-usage'
 
     /** Mount prefix of the Web app, so the route resolves under a sub-path deployment too. */
@@ -185,10 +187,17 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const alive = useRef(true)
       const inflight = useRef(null)
+      const retryTimer = useRef(null)
 
       useEffect(() => {
         alive.current = true
-        return () => { alive.current = false }
+        return () => {
+          alive.current = false
+          if (retryTimer.current !== null) {
+            clearTimeout(retryTimer.current)
+            retryTimer.current = null
+          }
+        }
       }, [])
 
       /**
@@ -200,6 +209,14 @@ window.__ModuleLoader__.load({
         const controller = new AbortController()
         inflight.current = controller
         setBusy(true)
+        const retrySoon = () => {
+          if (!alive.current) return
+          if (retryTimer.current !== null) clearTimeout(retryTimer.current)
+          retryTimer.current = setTimeout(() => {
+            retryTimer.current = null
+            void load(false)
+          }, RETRY_AFTER_MS)
+        }
         try {
           const response = await fetch(ROUTE_PATH + (force === true ? '/refresh' : '/state'), {
             signal: controller.signal,
@@ -210,13 +227,19 @@ window.__ModuleLoader__.load({
           if (body !== null && body.ok === true) {
             setSnap(body)
             setError(null)
+            if (retryTimer.current !== null) {
+              clearTimeout(retryTimer.current)
+              retryTimer.current = null
+            }
           } else {
             setError(body !== null && typeof body.message === 'string' ? body.message : t('failed'))
+            retrySoon()
           }
         } catch (failure) {
           if (!alive.current) return
           if (failure === null || failure === undefined || failure.name !== 'AbortError') {
             setError(String(failure && failure.message ? failure.message : failure))
+            retrySoon()
           }
         } finally {
           if (inflight.current === controller) inflight.current = null
