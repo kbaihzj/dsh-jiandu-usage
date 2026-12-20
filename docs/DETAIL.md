@@ -36,11 +36,12 @@ Host 半持有 `JD_API_KEY`（通过凭据服务解析，浏览器永远拿不�
 
 - **连接被掐断**：Host 进程连续运行数天，undici 复用 keep-alive 连接池里的 socket；上游或中途任一环把空闲连接断掉后，下一条复用它的请求直接以 `TypeError: fetch failed` 失败，真实原因藏在 `error.cause` 里。这类失败是一次性的，立刻重发通常就成功。
 - **连不上**：整条链路断网时，undici 在建连阶段走到自己的 10 秒预算上限，抛出 `UND_ERR_CONNECT_TIMEOUT`。这类失败会持续一段时间，几百毫秒的立刻重试没有意义。
+- **响应太慢**：上游接了连接却迟迟不回，插件自己的 `AbortSignal.timeout` 会抛出一个 `TimeoutError`（message 为 `The operation was aborted due to timeout`）。这种错误**没有 `cause`**，所以要按 `name === 'TimeoutError'` 单独认出来，否则既不会重试、也会把这句英文原文直接丢到界面上。
 
 因此：
 
 - 每个上游请求最多尝试 4 次，退避间隔 `200ms → 1.5s → 5s`，总计约 6.7 秒的等待预算，横跨一次短时断网而不是全挤在同一个窗口里。
-- 只对传输层错误（有 `cause`、`fetch failed`、`ECONNRESET`、`ECONNREFUSED`、`ETIMEDOUT`、`UND_ERR_*`）重试；HTTP 状态错误（如 401）不重试，避免重复打无效请求。
+- 只对传输层错误（有 `cause`、`TimeoutError`、`fetch failed`、`ECONNRESET`、`ECONNREFUSED`、`ETIMEDOUT`、`UND_ERR_*`）重试；HTTP 状态错误（如 401）不重试，避免重复打无效请求。超时最终仍失败时显示「简渡服务器响应太慢（请求超时），稍后会自动重试。」
 - 两个小端点的单次预算为 10 秒，日志端点 20 秒（它要返回整页数据）。
 - 一次快照整体有 30 秒上限（`COLLECT_BUDGET_MS`），断网时不会让一次轮询卡住将近一分钟。
 - 最终失败时把 `cause.code` 翻译成可读的一句话（如「连不上简渡服务器（连接超时），稍后会自动重试。」），而不是把 `fetch failed (UND_ERR_CONNECT_TIMEOUT): Connect Timeout Error ...` 原样丢给用户。
