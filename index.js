@@ -14,8 +14,18 @@ const ROUTE_SEGMENT = '/dsh-jiandu-usage'
 
 /** How long one aggregated snapshot stays fresh, so concurrent polls share one upstream round. */
 const CACHE_TTL_MS = 30_000
-/** Upstream budget per call; the log endpoint regularly answers in 1-5 s. */
-const TIMEOUT_MS = 25_000
+/** Upstream budget for the small endpoints, which normally answer in well under a second. */
+const FAST_TIMEOUT_MS = 10_000
+/** Upstream budget for the log endpoint; it returns a whole page and takes 1-5 s. */
+const TIMEOUT_MS = 20_000
+/**
+ * Whole-snapshot deadline.
+ *
+ * The three calls run concurrently and each retries on its own, so a total
+ * outage could otherwise keep one poll busy for close to a minute. Past this
+ * budget the snapshot gives up and reports, and the Client half retries soon.
+ */
+const COLLECT_BUDGET_MS = 30_000
 /** Usage windows the Client half can show, in hours. */
 const WINDOWS = [
   { id: '1h', hours: 1 },
@@ -58,10 +68,16 @@ function currencyOf(status) {
   return { label: 'USD', symbol: '$', exchangeRate: 1 }
 }
 
-/** Transport-level retries per call; a pooled keep-alive socket can be dropped upstream. */
-const RETRIES = 3
-/** Backoff before retry N, in milliseconds. */
-const RETRY_DELAY_MS = 250
+/**
+ * Retry delays, in milliseconds.
+ *
+ * A dropped keep-alive socket clears up instantly, so the first retry is
+ * immediate-ish. A connect timeout means the network path itself is down for
+ * a while, which a 250 ms retry cannot outlast: the later attempts are spaced
+ * far enough apart to cover a real outage instead of re-failing inside the
+ * same dead window.
+ */
+const RETRY_DELAYS_MS = [200, 1_500, 5_000]
 
 /**
  * One authenticated GET against the panel API.
@@ -69,23 +85,28 @@ const RETRY_DELAY_MS = 250
  * The Host process lives for days, and undici reuses pooled keep-alive
  * sockets. When the upstream (or anything in between) drops an idle socket,
  * the next request on it dies with a bare `TypeError: fetch failed` whose
- * real reason is hidden in `error.cause`. That used to surface in the sidebar
- * as a permanent error even though the very next attempt succeeded, so this
- * retries transport failures and keeps the cause visible in the message.
+ * real reason is hidden in `error.cause`. A dead network path shows up the
+ * same way, as `UND_ERR_CONNECT_TIMEOUT` once undici's 10 s connect budget runs
+ * out. Either way the next attempt often succeeds, so transport failures are
+ * retried on the {@link RETRY_DELAYS_MS} schedule; a real HTTP answer is not.
  * @param path - path below {@link API_BASE}, leading slash included.
  * @param key - the resolved API token.
+ * @param timeoutMs - per-attempt upstream budget.
+ * @param deadline - epoch milliseconds past which no further attempt starts.
  * @returns the parsed JSON body.
  * @throws when every attempt fails, or the body is not JSON.
  */
-async function apiGet(path, key) {
+async function apiGet(path, key, timeoutMs = FAST_TIMEOUT_MS, deadline = Infinity) {
   let lastError
-  for (let attempt = 1; attempt <= RETRIES; attempt += 1) {
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
     try {
-      return await apiGetOnce(path, key)
+      return await apiGetOnce(path, key, timeoutMs)
     } catch (error) {
       lastError = error
-      if (!isTransportError(error) || attempt === RETRIES) break
-      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS * attempt))
+      const delay = RETRY_DELAYS_MS[attempt]
+      if (!isTransportError(error) || delay === undefined) break
+      if (Date.now() + delay >= deadline) break
+      await new Promise(resolve => setTimeout(resolve, delay))
     }
   }
   throw lastError
@@ -109,26 +130,45 @@ function isTransportError(error) {
  */
 function describeFailure(error) {
   const cause = error?.cause
-  const code = cause?.code ?? cause?.errno ?? (typeof cause === 'string' ? cause : undefined)
+  const code = String(cause?.code ?? cause?.errno ?? '')
+  if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT') {
+    return '连不上简渡服务器（连接超时），稍后会自动重试。'
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    return '域名解析失败，请检查本机网络的 DNS。'
+  }
+  if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET' || code === 'EPIPE') {
+    return '与简渡服务器的连接被中断，稍后会自动重试。'
+  }
+  if (code === 'ECONNREFUSED') {
+    return '简渡服务器拒绝连接，可能正在维护。'
+  }
+  if (code !== '') {
+    const detail = typeof cause?.message === 'string' ? `（${cause.message}）` : ''
+    return `网络错误 ${code}${detail}，稍后会自动重试。`
+  }
   const message = String(error?.message ?? error)
-  const detail = cause?.message !== undefined && cause.message !== message ? `: ${cause.message}` : ''
-  return code === undefined ? `${message}${detail}` : `${message} (${code})${detail}`
+  if (message === 'fetch failed' || message.includes('Connect Timeout Error')) {
+    return '连不上简渡服务器，稍后会自动重试。'
+  }
+  return message
 }
 
 /**
  * A single request, no retry.
  * @param path - path below {@link API_BASE}, leading slash included.
  * @param key - the resolved API token.
+ * @param timeoutMs - upstream budget for this attempt.
  * @returns the parsed JSON body.
  */
-async function apiGetOnce(path, key) {
+async function apiGetOnce(path, key, timeoutMs = FAST_TIMEOUT_MS) {
   const response = await fetch(API_BASE + path, {
     headers: {
       Authorization: 'Bearer ' + key,
       Accept: 'application/json',
       'User-Agent': 'dsh-jiandu-usage',
     },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   const text = await response.text()
   let body
@@ -206,10 +246,11 @@ async function collect(ctx) {
     }
   }
 
+  const deadline = Date.now() + COLLECT_BUDGET_MS
   const [statusResult, usageResult, logResult] = await Promise.allSettled([
-    apiGet('/api/status', key),
-    apiGet('/api/usage/token/', key),
-    apiGet('/api/log/token?p=1&page_size=100', key),
+    apiGet('/api/status', key, FAST_TIMEOUT_MS, deadline),
+    apiGet('/api/usage/token/', key, FAST_TIMEOUT_MS, deadline),
+    apiGet('/api/log/token?p=1&page_size=100', key, TIMEOUT_MS, deadline),
   ])
 
   if (usageResult.status === 'rejected') {

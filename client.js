@@ -43,6 +43,7 @@ window.__ModuleLoader__.load({
         token: '令牌',
         loading: '读取中…',
         failed: '读取失败',
+        offline: '连不上简渡服务器，稍后自动重试',
         hint: '点击刷新',
       },
       en: {
@@ -60,6 +61,7 @@ window.__ModuleLoader__.load({
         token: 'Token',
         loading: 'Loading…',
         failed: 'Load failed',
+        offline: 'Cannot reach Jiandu, retrying soon',
         hint: 'Click to refresh',
       },
     }
@@ -163,6 +165,36 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Turn a browser-side failure into one short sentence.
+     *
+     * `fetch` rejects with a bare `TypeError: Failed to fetch` / `Load failed`
+     * whose text says nothing about what to do, and the same message arrives
+     * for a stopped Host, a dropped connection and a sleeping laptop. The raw
+     * string never reaches the panel; the user gets the one thing that matters,
+     * which is that it keeps trying.
+     * @param failure - whatever the fetch rejected with.
+     * @param fallback - text to use when there is nothing better to say.
+     * @returns a short, actionable sentence.
+     */
+    function describeClientFailure(failure, fallback) {
+      if (failure === null || failure === undefined) return fallback
+      const name = String(failure.name ?? '')
+      if (name === 'AbortError') return fallback
+      const message = String(failure.message ?? '')
+      if (
+        message === ''
+        || message === 'Failed to fetch'
+        || message === 'Load failed'
+        || message === 'fetch failed'
+        || message.includes('NetworkError')
+        || name === 'TypeError'
+      ) {
+        return t('offline')
+      }
+      return message
+    }
+
+    /**
      * One statistics row inside the expanded panel.
      * @param props - label, value and an optional hover title.
      * @returns the row element.
@@ -238,7 +270,7 @@ window.__ModuleLoader__.load({
         } catch (failure) {
           if (!alive.current) return
           if (failure === null || failure === undefined || failure.name !== 'AbortError') {
-            setError(String(failure && failure.message ? failure.message : failure))
+            setError(describeClientFailure(failure, t('failed')))
             retrySoon()
           }
         } finally {

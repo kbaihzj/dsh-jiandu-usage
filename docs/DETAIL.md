@@ -32,11 +32,16 @@ Host 半持有 `JD_API_KEY`（通过凭据服务解析，浏览器永远拿不�
 
 ## 稳定性
 
-Host 进程会连续运行数天，而 Node 的 undici 会复用 keep-alive 连接池里的 socket。上游（或中途任一环）把空闲连接掐掉后，下一条复用它的请求会直接以 `TypeError: fetch failed` 失败，真实原因藏在 `error.cause` 里。这类失败是一次性的：同一个请求立刻重发通常就成功。
+向上游取数走的是宿主进程里的 `fetch`（undici），离线时会以两种方式失败：
+
+- **连接被掐断**：Host 进程连续运行数天，undici 复用 keep-alive 连接池里的 socket；上游或中途任一环把空闲连接断掉后，下一条复用它的请求直接以 `TypeError: fetch failed` 失败，真实原因藏在 `error.cause` 里。这类失败是一次性的，立刻重发通常就成功。
+- **连不上**：整条链路断网时，undici 在建连阶段走到自己的 10 秒预算上限，抛出 `UND_ERR_CONNECT_TIMEOUT`。这类失败会持续一段时间，几百毫秒的立刻重试没有意义。
 
 因此：
 
-- 每个上游请求最多尝试 3 次，只对传输层错误（有 `cause`、`fetch failed`、`ECONNRESET`、`ECONNREFUSED`、`ETIMEDOUT`、`UND_ERR_*`）重试，HTTP 状态错误不重试，避免重复打无效请求。
-- 最终失败时把 `cause` 的 `code` 与 `message` 一起写进错误文本，而不是只留一句 `fetch failed`。
+- 每个上游请求最多尝试 4 次，退避间隔 `200ms → 1.5s → 5s`，总计约 6.7 秒的等待预算，横跨一次短时断网而不是全挤在同一个窗口里。
+- 只对传输层错误（有 `cause`、`fetch failed`、`ECONNRESET`、`ECONNREFUSED`、`ETIMEDOUT`、`UND_ERR_*`）重试；HTTP 状态错误（如 401）不重试，避免重复打无效请求。
+- 两个小端点的单次预算为 10 秒，日志端点 20 秒（它要返回整页数据）。
+- 最终失败时把 `cause.code` 翻译成可读的一句话（如「连不上简渡服务器（连接超时），稍后会自动重试。」），而不是把 `fetch failed (UND_ERR_CONNECT_TIMEOUT): Connect Timeout Error ...` 原样丢给用户。
 - Host 侧的 30 秒快照缓存**只缓存成功结果**，失败不会占住缓存位。
-- 客户端轮询失败后 5 秒自动重试，而不是干等下一个 60 秒周期。
+- 客户端轮询失败后 5 秒自动重试，而不是干等下一个 60 秒周期；浏览器侧的 `Failed to fetch` / `Load failed` 也会收成同一句可读文案。
