@@ -1,6 +1,6 @@
 {
   "name": "dsh-jiandu-usage",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "Shows live 简渡 API balance, usage and request volume in the sidebar foot.",
   "type": "module",

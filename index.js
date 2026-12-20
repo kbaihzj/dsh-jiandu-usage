@@ -130,9 +130,14 @@ async function apiGet(path, key, timeoutMs = FAST_TIMEOUT_MS, deadline = Infinit
  * @returns true when retrying the same request could plausibly help.
  */
 function isTransportError(error) {
+  // `AbortSignal.timeout` rejects with a TimeoutError DOMException that carries
+  // no `cause`, so it has to be recognised by name as well as by message.
+  if (error?.name === 'TimeoutError') return true
   if (error?.cause !== undefined && error?.cause !== null) return true
   const message = String(error?.message ?? '')
-  return message === 'fetch failed' || /socket|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR/.test(message)
+  return message === 'fetch failed'
+    || message.includes('aborted due to timeout')
+    || /socket|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR/.test(message)
 }
 
 /**
@@ -160,6 +165,9 @@ function describeFailure(error) {
     return `网络错误 ${code}${detail}，稍后会自动重试。`
   }
   const message = String(error?.message ?? error)
+  if (error?.name === 'TimeoutError' || message.includes('aborted due to timeout')) {
+    return '简渡服务器响应太慢（请求超时），稍后会自动重试。'
+  }
   if (message === 'fetch failed' || message.includes('Connect Timeout Error')) {
     return '连不上简渡服务器，稍后会自动重试。'
   }
