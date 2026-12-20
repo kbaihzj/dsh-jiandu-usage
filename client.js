@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
         loading: '读取中…',
         failed: '读取失败',
         offline: '连不上简渡服务器，稍后自动重试',
+        partial: '部分数据来自上一次成功的结果',
         hint: '点击刷新',
       },
       en: {
@@ -62,6 +63,7 @@ window.__ModuleLoader__.load({
         loading: 'Loading…',
         failed: 'Load failed',
         offline: 'Cannot reach Jiandu, retrying soon',
+        partial: 'Some values come from the last successful read',
         hint: 'Click to refresh',
       },
     }
@@ -305,6 +307,8 @@ window.__ModuleLoader__.load({
       const day = windows['24h'] !== undefined ? windows['24h'] : null
       const stamp = snap !== null && snap.fetchedAt ? formatClock(snap.fetchedAt) : ''
       const loading = snap === null && error === null
+      const degraded = snap !== null && snap.degraded !== null && snap.degraded !== undefined
+        && (snap.degraded.status === true || snap.degraded.log === true)
 
       /**
        * The rows shared by both widths.
@@ -358,6 +362,7 @@ window.__ModuleLoader__.load({
           remaining !== null ? t('remaining') + ' ' + formatAmount(remaining.amount, symbol) : null,
           day !== null ? t('last24h') + ' ' + formatAmount(day.amount, symbol) + ' · ' + formatCount(day.requests) + t('requests') : null,
           error !== null ? error : null,
+          degraded ? t('partial') : null,
           stamp === '' ? null : t('updated') + ' ' + stamp,
           t('hint'),
         ].filter(part => part !== null).join('\n')
@@ -377,19 +382,21 @@ window.__ModuleLoader__.load({
       const meta = day !== null
         ? formatAmount(day.amount, symbol) + ' / ' + t('last24h') + ' · ' + formatCount(day.requests) + t('requests')
         : (error !== null && snap === null ? error : '')
+      const warning = error !== null ? error : (degraded ? t('partial') : null)
 
       return h('div', { className: 'jdu' },
         h('button', {
           type: 'button',
           className: 'jdu-card',
           onClick: () => setOpen(value => !value),
-          title: t('title') + '：' + headline + (stamp === '' ? '' : ' · ' + t('updated') + ' ' + stamp),
+          title: [t('title') + '：' + headline, warning, stamp === '' ? null : t('updated') + ' ' + stamp]
+            .filter(part => part !== null).join(' · '),
         },
           h('div', { className: 'jdu-line' },
             h('span', { className: 'jdu-name' }, '简渡'),
             h('span', { className: 'jdu-value' }, headline)),
           meta === '' ? null : h('div', { className: 'jdu-meta' }, meta)),
-        error !== null && snap !== null ? h('div', { className: 'jdu-error' }, error) : null,
+        warning !== null && snap !== null ? h('div', { className: 'jdu-error' }, warning) : null,
         open
           ? h('div', { className: 'jdu-detail' },
             ...detailRows(),

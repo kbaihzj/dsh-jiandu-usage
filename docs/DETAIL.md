@@ -42,6 +42,13 @@ Host 半持有 `JD_API_KEY`（通过凭据服务解析，浏览器永远拿不�
 - 每个上游请求最多尝试 4 次，退避间隔 `200ms → 1.5s → 5s`，总计约 6.7 秒的等待预算，横跨一次短时断网而不是全挤在同一个窗口里。
 - 只对传输层错误（有 `cause`、`fetch failed`、`ECONNRESET`、`ECONNREFUSED`、`ETIMEDOUT`、`UND_ERR_*`）重试；HTTP 状态错误（如 401）不重试，避免重复打无效请求。
 - 两个小端点的单次预算为 10 秒，日志端点 20 秒（它要返回整页数据）。
+- 一次快照整体有 30 秒上限（`COLLECT_BUDGET_MS`），断网时不会让一次轮询卡住将近一分钟。
 - 最终失败时把 `cause.code` 翻译成可读的一句话（如「连不上简渡服务器（连接超时），稍后会自动重试。」），而不是把 `fetch failed (UND_ERR_CONNECT_TIMEOUT): Connect Timeout Error ...` 原样丢给用户。
 - Host 侧的 30 秒快照缓存**只缓存成功结果**，失败不会占住缓存位。
 - 客户端轮询失败后 5 秒自动重试，而不是干等下一个 60 秒周期；浏览器侧的 `Failed to fetch` / `Load failed` 也会收成同一句可读文案。
+
+### 币种不会因为一次失败而改变
+
+`/api/status` 与用量端点是两个独立请求，前者只负责带来 `quota_display_type`、`quota_per_unit` 和 `usd_exchange_rate`。如果它单独失败而我们按「缺省 USD」处理，同一条 quota 会被换算成小 7.3 倍的数字，却依然报告 `ok: true` —— 侧栏会从 `¥0.9494` 静默跳到 `$0.1300`，看不出哪里错了。
+
+现在 Host 半用 `lastGoodCurrency`（`WeakMap`）记住最近一次成功读到的币种与 `quotaPerUnit`；status 失败时沿用上一次的，并在快照的 `degraded.status` 上标记出来，侧栏显示「部分数据来自上一次成功的结果」。

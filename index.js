@@ -26,6 +26,18 @@ const TIMEOUT_MS = 20_000
  * budget the snapshot gives up and reports, and the Client half retries soon.
  */
 const COLLECT_BUDGET_MS = 30_000
+
+/**
+ * Last successfully read display currency, per Host context.
+ *
+ * `/api/status` can fail on its own while the usage endpoint still answers.
+ * Without this, one failed status call would make `currencyOf(undefined)`
+ * fall back to USD and report every amount 7.3× smaller, still with
+ * `ok: true`. Keeping the previous currency makes a degraded snapshot stay in
+ * the unit the user is used to; `degraded.status` says it was reused.
+ * @type {WeakMap<object, { currency: { label: string, symbol: string, exchangeRate: number }, quotaPerUnit: number }>}
+ */
+const lastGoodCurrency = new WeakMap()
 /** Usage windows the Client half can show, in hours. */
 const WINDOWS = [
   { id: '1h', hours: 1 },
@@ -246,6 +258,12 @@ async function collect(ctx) {
     }
   }
 
+  // Last known good currency. `/api/status` is a separate call from the usage
+  // endpoint, and it is allowed to fail on its own; falling back to USD would
+  // silently divide every amount by 7.3 while still reporting `ok: true`.
+  const lastCurrency = lastGoodCurrency.get(ctx) ?? null
+  const rememberCurrency = (value) => { lastGoodCurrency.set(ctx, value); return value }
+
   const deadline = Date.now() + COLLECT_BUDGET_MS
   const [statusResult, usageResult, logResult] = await Promise.allSettled([
     apiGet('/api/status', key, FAST_TIMEOUT_MS, deadline),
@@ -264,8 +282,10 @@ async function collect(ctx) {
     ? logResult.value.data
     : []
 
-  const currency = currencyOf(status)
-  const quotaPerUnit = Number(status?.quota_per_unit) || 500000
+  const quotaPerUnit = Number(status?.quota_per_unit) || lastCurrency?.quotaPerUnit || 500000
+  const currency = status !== undefined
+    ? rememberCurrency({ currency: currencyOf(status), quotaPerUnit }).currency
+    : (lastCurrency?.currency ?? currencyOf(undefined))
   const rate = currency.exchangeRate
 
   const userQuota = usage.user_quota ?? {}
@@ -296,7 +316,7 @@ async function collect(ctx) {
     windows: summary.windows,
     log: summary.log,
     degraded: {
-      status: statusResult.status !== 'fulfilled',
+      status: statusResult.status !== 'fulfilled' || status === undefined,
       log: logResult.status !== 'fulfilled',
     },
   }
