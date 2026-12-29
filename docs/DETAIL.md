@@ -53,3 +53,11 @@ Host 半持有 `JD_API_KEY`（通过凭据服务解析，浏览器永远拿不�
 `/api/status` 与用量端点是两个独立请求，前者只负责带来 `quota_display_type`、`quota_per_unit` 和 `usd_exchange_rate`。如果它单独失败而我们按「缺省 USD」处理，同一条 quota 会被换算成小 7.3 倍的数字，却依然报告 `ok: true` —— 侧栏会从 `¥0.9494` 静默跳到 `$0.1300`，看不出哪里错了。
 
 现在 Host 半用 `lastGoodCurrency`（`WeakMap`）记住最近一次成功读到的币种与 `quotaPerUnit`；status 失败时沿用上一次的，并在快照的 `degraded.status` 上标记出来，侧栏显示「部分数据来自上一次成功的结果」。
+
+## 兼容性
+
+面向 DSH `0.4.0-rc.1` 构建并验证，`package.json` 用 `engines.dsh: "^0.4.0-rc.1"` 声明；DSH 安装与激活会拿这一条和运行版本比对，低于该版本会以 `incompatible-version` 拒绝加载。
+
+- **宿主半**：`inject = ['webServer', 'credentials']`，用 `ctx.webServer.register({ kind: 'prefix' })` 注册 `/dsh-jiandu-usage`，凭据取自 `JD_API_KEY`。这三条在 0.4 未变。
+- **客户端半**：`sidebar.footer.action` 槽位在 0.4 的 owner props 仍是 `{ wide: boolean }`，`ctx.slots.inject` / `ctx.slots.register` / `ctx.locale.register` 用法未变，因此组件代码无需改动。
+- **设计令牌**：0.4 的令牌表里没有 `--dsw-alias-label-tertiary`（只有 `label-primary` / `label-secondary`）。样式统一写成 `var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))`，令牌存在时用原值，不存在时退到次级文字色，避免升级后弱化文字变成默认前景色。

@@ -81,11 +81,11 @@ window.__ModuleLoader__.load({
 .jdu-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .jdu-name { flex: none; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--dsw-alias-label-secondary); }
 .jdu-value { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jdu-meta { font-size: 11px; line-height: 1.3; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jdu-meta { font-size: 11px; line-height: 1.3; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jdu-error { color: var(--dsw-alias-state-error-primary); font-size: 11px; line-height: 1.35; padding: 0 8px 4px; overflow-wrap: anywhere; }
 .jdu-detail { display: flex; flex-direction: column; gap: 3px; padding: 5px 8px 4px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .jdu-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 11px; }
-.jdu-row-label { flex: none; color: var(--dsw-alias-label-tertiary); }
+.jdu-row-label { flex: none; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .jdu-row-value { flex: 1 1 auto; min-width: 0; text-align: right; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jdu-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
 .jdu-refresh {
@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
 }
 .jdu-rail:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .jdu-rail:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
-.jdu-rail-symbol { font-size: 10px; line-height: 1.1; font-weight: 600; color: var(--dsw-alias-label-tertiary); }
+.jdu-rail-symbol { font-size: 10px; line-height: 1.1; font-weight: 600; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .jdu-rail-value { font-size: 11px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
 .jdu-rail-busy { opacity: 0.6; }
 `

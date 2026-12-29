@@ -90,6 +90,12 @@ JD_API_KEY = sk-xxxxxxxxxxxxxxxx
 - Host 侧 30 秒缓存只缓存成功结果，一次抖动不会占住缓存位；
 - 客户端轮询失败后 5 秒自动重试，不用干等下一个 60 秒周期。
 
+## 兼容性
+
+面向 **DSH 0.4.0-rc.1** 构建并验证，`package.json` 声明 `engines.dsh: "^0.4.0-rc.1"`：低于该版本的 DSH 会在安装/激活时以 `incompatible-version` 拒绝加载，而不是装上去半死不活。
+
+0.4 的令牌表里去掉了 `--dsw-alias-label-tertiary`，样式已改成 `var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary))`，新旧版本都能正常显示弱化文字。`sidebar.footer.action` 的 owner props 仍是 `{ wide: boolean }`，组件本身无需改动。
+
 
 ## 实现
 
